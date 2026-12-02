@@ -19,6 +19,7 @@ package org.eclipse.persistence.jpa.test.cache;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertSame;
 
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
@@ -117,6 +118,73 @@ public class TestRegisterInvalidatedObject {
             em.getTransaction().begin();
             assertNotNull(em.find(InvalidatedParent.class, PARENT_ID).getChild().label);
             UnitOfWorkImpl uow = (UnitOfWorkImpl) JpaHelper.getEntityManager(em).getUnitOfWork();
+            assertEquals(1, countClones(uow, InvalidatedChild.class));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    /**
+     * The registered clone must still carry the refreshed data, and it must be the clone the
+     * unit of work returns for that id.
+     */
+    @Test
+    public void testRegisterInvalidatedObjectIsRefreshed() {
+        Server session = JpaHelper.getServerSession(emf);
+        Object original = session.getIdentityMapAccessor().getFromIdentityMap(CHILD_ID, InvalidatedChild.class);
+        assertNotNull(original);
+
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            assertEquals(1, em.createNativeQuery(
+                    "UPDATE INVALIDATEDCHILD SET LABEL = 'updated' WHERE ID = " + CHILD_ID).executeUpdate());
+            em.getTransaction().commit();
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+        session.getIdentityMapAccessor().invalidateObject(CHILD_ID, InvalidatedChild.class);
+
+        em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            UnitOfWorkImpl uow = (UnitOfWorkImpl) JpaHelper.getEntityManager(em).getUnitOfWork();
+            InvalidatedChild clone = (InvalidatedChild) uow.registerExistingObject(original);
+            assertEquals("updated", clone.label);
+            assertSame(clone, em.find(InvalidatedChild.class, CHILD_ID));
+            assertEquals(1, countClones(uow, InvalidatedChild.class));
+        } finally {
+            if (em.getTransaction().isActive()) {
+                em.getTransaction().rollback();
+            }
+            em.close();
+        }
+    }
+
+    /**
+     * After an early transaction the refresh builds the clone from the row and leaves the shared
+     * original invalid. That clone must be the only one.
+     */
+    @Test
+    public void testRegisterInvalidatedObjectInEarlyTransactionClonesOnce() {
+        Server session = JpaHelper.getServerSession(emf);
+        Object original = session.getIdentityMapAccessor().getFromIdentityMap(CHILD_ID, InvalidatedChild.class);
+        assertNotNull(original);
+        session.getIdentityMapAccessor().invalidateObject(CHILD_ID, InvalidatedChild.class);
+
+        EntityManager em = emf.createEntityManager();
+        try {
+            em.getTransaction().begin();
+            UnitOfWorkImpl uow = (UnitOfWorkImpl) JpaHelper.getEntityManager(em).getUnitOfWork();
+            uow.beginEarlyTransaction();
+            Object clone = uow.registerExistingObject(original);
+            assertSame(clone, em.find(InvalidatedChild.class, CHILD_ID));
             assertEquals(1, countClones(uow, InvalidatedChild.class));
         } finally {
             if (em.getTransaction().isActive()) {
