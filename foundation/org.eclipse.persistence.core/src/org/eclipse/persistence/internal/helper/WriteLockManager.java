@@ -143,6 +143,14 @@ public class WriteLockManager {
      * related objects are also locked.
      */
     public Map acquireLocksForClone(Object objectForClone, ClassDescriptor descriptor, CacheKey cacheKey, AbstractSession cloningSession) {
+        return acquireLocksForClone(objectForClone, descriptor, cacheKey, cloningSession, new IdentityHashMap<>());
+    }
+
+    /**
+     * INTERNAL:
+     * Record the refresh query results by original object while acquiring the clone locks.
+     */
+    public Map acquireLocksForClone(Object objectForClone, ClassDescriptor descriptor, CacheKey cacheKey, AbstractSession cloningSession, Map<Object, Object> refreshedObjects) {
         // determineIfReleaseDeferredLockAppearsToBeDeadLocked
         final long whileStartTimeMillis = System.currentTimeMillis();
         final Thread currentThread = Thread.currentThread();
@@ -151,7 +159,6 @@ public class WriteLockManager {
 
         boolean successful = false;
         IdentityHashMap lockedObjects = new IdentityHashMap();
-        IdentityHashMap refreshedObjects = new IdentityHashMap();
 
         CacheKey lastCacheKeyWeNeededToWaitToAcquire = null;
 
@@ -192,8 +199,10 @@ public class WriteLockManager {
                 Object waitObject = toWaitOn.getObject();
                 // Object may be null for loss of identity.
                 if (waitObject != null) {
-                    cloningSession.checkAndRefreshInvalidObject(waitObject, toWaitOn, cloningSession.getDescriptor(waitObject));
-                    refreshedObjects.put(waitObject, waitObject);
+                    Object refreshed = cloningSession.refreshInvalidObject(waitObject, toWaitOn, cloningSession.getDescriptor(waitObject));
+                    if (refreshed != null || !refreshedObjects.containsKey(waitObject)) {
+                        refreshedObjects.put(waitObject, refreshed);
+                    }
                 }
                 toWaitOn = acquireLockAndRelatedLocks(objectForClone, lockedObjects, refreshedObjects, cacheKey, descriptor, cloningSession);
                 if ((toWaitOn != null) && ((++tries) > MAXTRIES)) {

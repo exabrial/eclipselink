@@ -24,6 +24,10 @@ import static org.junit.Assert.assertSame;
 import javax.persistence.EntityManager;
 import javax.persistence.EntityManagerFactory;
 
+import org.eclipse.persistence.config.ReferenceMode;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -102,6 +106,33 @@ public class TestRegisterInvalidatedObject {
                 em.getTransaction().rollback();
             }
             em.close();
+        }
+    }
+
+    @Test
+    public void testInvalidationDuringRegistrationClonesOnce() {
+        AbstractSession session = (AbstractSession) JpaHelper.getServerSession(emf);
+        Object original = session.getIdentityMapAccessor().getFromIdentityMap(CHILD_ID, InvalidatedChild.class);
+        assertNotNull(original);
+        UnitOfWorkImpl uow = new UnitOfWorkImpl(session, ReferenceMode.HARD) {
+            boolean invalidated;
+
+            @Override
+            public void checkAndRefreshInvalidObject(Object object, CacheKey key, ClassDescriptor descriptor) {
+                // Simulate invalidation after registration starts, just before the refresh check.
+                if (object == original && !invalidated) {
+                    invalidated = true;
+                    session.getIdentityMapAccessor().invalidateObject(CHILD_ID, InvalidatedChild.class);
+                }
+                super.checkAndRefreshInvalidObject(object, key, descriptor);
+            }
+        };
+        try {
+            Object clone = uow.registerExistingObject(original);
+            assertSame(clone, uow.registerExistingObject(original));
+            assertEquals(1, countClones(uow, InvalidatedChild.class));
+        } finally {
+            uow.release();
         }
     }
 

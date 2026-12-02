@@ -128,12 +128,27 @@ public class TestProtectedInvalidatedObject {
      */
     @Test
     public void testCacheLookupOfInvalidatedProtectedObjectIsRefreshed() {
+        assertEquals("updated", readChildFromProtectedCache().label);
+    }
+
+    @Test
+    public void testCacheLookupOfInvalidatedProtectedObjectWithCascadedLocks() {
+        ClassDescriptor descriptor = JpaHelper.getServerSession(emf).getDescriptor(InvalidatedChild.class);
+        boolean previous = descriptor.shouldAcquireCascadedLocks();
+        descriptor.setShouldAcquireCascadedLocks(true);
+        try {
+            assertEquals("updated", readChildFromProtectedCache().label);
+        } finally {
+            descriptor.setShouldAcquireCascadedLocks(previous);
+        }
+    }
+
+    private InvalidatedChild readChildFromProtectedCache() {
         EntityManager em = emf.createEntityManager();
         try {
             AbstractSession readOnlySession = (AbstractSession) em.unwrap(EntityManagerImpl.class).getReadOnlySession();
             assertTrue(readOnlySession.isIsolatedClientSession());
-            InvalidatedChild child = (InvalidatedChild) readOnlySession.getIdentityMapAccessor().getFromIdentityMap(CHILD_ID, InvalidatedChild.class, true);
-            assertEquals("updated", child.label);
+            return (InvalidatedChild) readOnlySession.getIdentityMapAccessor().getFromIdentityMap(CHILD_ID, InvalidatedChild.class, true);
         } finally {
             em.close();
         }

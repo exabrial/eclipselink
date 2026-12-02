@@ -1062,8 +1062,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // PERF: Cache if check to write is required.
         boolean identityMapLocked = this.parent.shouldCheckWriteLock && this.parent.getIdentityMapAccessorInstance().acquireWriteLock();
         boolean rootOfCloneRecursion = false;
-        // An invalid original is refreshed by a query executed in this unit of work, which also registers its clone.
-        boolean isInvalid = isConsideredInvalid(original, parentCacheKey, descriptor);
+        Object previousClone = unitOfWorkCacheKey.getObject();
         if (identityMapLocked) {
             checkAndRefreshInvalidObject(original, parentCacheKey, descriptor);
         } else {
@@ -1080,9 +1079,10 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
         }
         try {
-            if (isInvalid && unitOfWorkCacheKey.getObject() != null) {
+            workingClone = unitOfWorkCacheKey.getObject();
+            if (workingClone != null && workingClone != previousClone) {
                 // 2475: Cloning again would leave two clones of the same object in this unit of work.
-                return unitOfWorkCacheKey.getObject();
+                return workingClone;
             }
             // bug:6167576   Must acquire the lock before cloning.
             workingClone = builder.instantiateWorkingCopyClone(original, this);

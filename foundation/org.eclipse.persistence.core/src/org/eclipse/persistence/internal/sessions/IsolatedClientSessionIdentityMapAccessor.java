@@ -303,22 +303,28 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
         org.eclipse.persistence.internal.sessions.IdentityMapAccessor parentIdentityMapAccessor = session.getParent().getIdentityMapAccessorInstance();
         boolean identityMapLocked = parentIdentityMapAccessor.acquireWriteLock();
         boolean rootOfCloneRecursion = false;
+        Object refreshed = null;
         if (identityMapLocked) {
-            session.checkAndRefreshInvalidObject(objectFromCache, cacheKey, descriptor);
+            refreshed = session.refreshInvalidObject(objectFromCache, cacheKey, descriptor);
         } else {
             // Check if we have locked all required objects already.
             if (this.objectsLockedForClone == null) {
                 // PERF: If a simple object just acquire a simple read-lock.
                 if (concreteDescriptor.shouldAcquireCascadedLocks()) {
-                    this.objectsLockedForClone = parentIdentityMapAccessor.getWriteLockManager().acquireLocksForClone(objectFromCache, concreteDescriptor, cacheKey, session);
+                    Map<Object, Object> refreshedObjects = new IdentityHashMap<>();
+                    this.objectsLockedForClone = parentIdentityMapAccessor.getWriteLockManager().acquireLocksForClone(objectFromCache, concreteDescriptor, cacheKey, session, refreshedObjects);
+                    refreshed = refreshedObjects.get(objectFromCache);
                 } else {
-                    session.checkAndRefreshInvalidObject(objectFromCache, cacheKey, descriptor);
+                    refreshed = session.refreshInvalidObject(objectFromCache, cacheKey, descriptor);
                     cacheKey.acquireReadLock();
                 }
                 rootOfCloneRecursion = true;
             }
         }
         try {
+            if (refreshed != null) {
+                return refreshed;
+            }
             // bug:6167576   Must acquire the lock before cloning.
             workingClone = builder.instantiateWorkingCopyClone(objectFromCache, session);
             // PERF: Cache the primary key if implements PersistenceEntity.

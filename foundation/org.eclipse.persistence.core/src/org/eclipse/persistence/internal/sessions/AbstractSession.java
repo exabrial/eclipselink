@@ -45,6 +45,7 @@ import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -1265,20 +1266,26 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             Object lockValue = null;
             long readTime = 0;
             if (cacheKey != null){
+                Object refreshed = null;
                 if (identityMapLocked) {
-                    checkAndRefreshInvalidObject(cached, cacheKey, descriptor);
+                    refreshed = refreshInvalidObject(cached, cacheKey, descriptor);
                 } else {
                     // Check if we have locked all required objects already.
                     if (this.objectsLockedForClone == null) {
                         // PERF: If a simple object just acquire a simple read-lock.
                         if (descriptor.shouldAcquireCascadedLocks()) {
-                            this.objectsLockedForClone = getParent().getIdentityMapAccessorInstance().getWriteLockManager().acquireLocksForClone(cached, descriptor, cacheKey, this);
+                            Map<Object, Object> refreshedObjects = new IdentityHashMap<>();
+                            this.objectsLockedForClone = getParent().getIdentityMapAccessorInstance().getWriteLockManager().acquireLocksForClone(cached, descriptor, cacheKey, this, refreshedObjects);
+                            refreshed = refreshedObjects.get(cached);
                         } else {
-                            checkAndRefreshInvalidObject(cached, cacheKey, descriptor);
+                            refreshed = refreshInvalidObject(cached, cacheKey, descriptor);
                             cacheKey.acquireReadLock();
                         }
                         rootOfCloneRecursion = true;
                     }
+                }
+                if (refreshed != null) {
+                    return refreshed;
                 }
                 key = cacheKey.getKey();
                 lockValue = cacheKey.getWriteLockValue();
@@ -1294,7 +1301,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             getIdentityMapAccessorInstance().putInIdentityMap(workingClone, key, lockValue, readTime, descriptor);
             return workingClone;
         }finally{
-            if (rootOfCloneRecursion){
+            if (identityMapLocked) {
+                getParent().getIdentityMapAccessorInstance().releaseWriteLock();
+            } else if (rootOfCloneRecursion){
                 if (this.objectsLockedForClone == null && cacheKey != null) {
                     cacheKey.releaseReadLock();
                 } else {
@@ -1308,21 +1317,29 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         }
     }
 
-        /**
-         * INTERNAL:
-         * Check if the object is invalid and refresh it.
-         * This is used to ensure that no invalid objects are registered.
-         */
-        public void checkAndRefreshInvalidObject(Object object, CacheKey cacheKey, ClassDescriptor descriptor) {
-            if (isConsideredInvalid(object, cacheKey, descriptor)) {
-                ReadObjectQuery query = new ReadObjectQuery();
-                query.setReferenceClass(object.getClass());
-                query.setSelectionId(cacheKey.getKey());
-                query.refreshIdentityMapResult();
-                query.setIsExecutionClone(true);
-                this.executeQuery(query);
-            }
+    /**
+     * INTERNAL:
+     * Check if the object is invalid and refresh it.
+     */
+    public void checkAndRefreshInvalidObject(Object object, CacheKey cacheKey, ClassDescriptor descriptor) {
+        refreshInvalidObject(object, cacheKey, descriptor);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the instance built by the refresh query, or null if no instance was refreshed.
+     */
+    public Object refreshInvalidObject(Object object, CacheKey cacheKey, ClassDescriptor descriptor) {
+        if (isConsideredInvalid(object, cacheKey, descriptor)) {
+            ReadObjectQuery query = new ReadObjectQuery();
+            query.setReferenceClass(object.getClass());
+            query.setSelectionId(cacheKey.getKey());
+            query.refreshIdentityMapResult();
+            query.setIsExecutionClone(true);
+            return executeQuery(query);
         }
+        return null;
+    }
 
         /**
          * INTERNAL:
